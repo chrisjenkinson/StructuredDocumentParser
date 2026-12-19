@@ -4,35 +4,57 @@ declare(strict_types=1);
 
 namespace chrisjenkinson\StructuredDocumentParser\Node;
 
-use JsonSerializable;
+use chrisjenkinson\StructuredDocumentParser\Document\SourceReference;
+use chrisjenkinson\StructuredDocumentParser\Value\JsonList;
+use chrisjenkinson\StructuredDocumentParser\Value\JsonMap;
+use Generator;
 
-interface NodeInterface extends JsonSerializable
+interface NodeInterface
 {
-    public function __toString(): string;
+    public function getType(): string;
 
-    public function getName(): string;
+    public function getAttributes(): JsonMap;
 
-    public function getAttribute(string $key): mixed;
+    public function hasAttribute(string $name): bool;
+
+    public function getAttribute(string $name): string|int|float|bool|JsonList|JsonMap|null;
+
+    public function setAttribute(string $name, string|int|float|bool|JsonList|JsonMap|null $value): void;
+
+    public function removeAttribute(string $name): void;
+
+    /** @return Generator<int, Child<NodeInterface>> */
+    public function getChildren(): Generator;
+
+    public function countChildren(): int;
 
     /**
-     * @return array<string, mixed>
+     * @template T of NodeInterface
+     *
+     * @param T $node
+     *
+     * @return Child<T>
      */
-    public function getAttributes(): array;
-
-    public function setAttribute(string $key, mixed $value): void;
-
-    public function hasNode(string $key): bool;
-
-    public function getNode(string $key): NodeInterface;
+    public function appendChild(NodeInterface $node, ?string $role = null): Child;
 
     /**
-     * @return NodeInterface[]
+     * @template T of NodeInterface
+     *
+     * @param Child<NodeInterface> $child
+     * @param T                    $replacement
+     *
+     * @return Child<T>
      */
-    public function getNodes(): array;
+    public function replaceChild(Child $child, NodeInterface $replacement): Child;
 
-    public function addNode(NodeInterface $node): void;
+    /** @param Child<NodeInterface> $child */
+    public function removeChild(Child $child): void;
 
-    public function replaceNode(NodeInterface $node): void;
+    /** @param iterable<Child<NodeInterface>> $replacement */
+    public function spliceChildren(int $offset, int $length, iterable $replacement = []): void;
 
-    public function removeNode(NodeInterface $node): void;
+    /** @return Generator<int, SourceReference> */
+    public function getSourceReferences(): Generator;
+
+    public function addSourceReference(SourceReference $reference): void;
 }
