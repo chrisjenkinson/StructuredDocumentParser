@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "metadata": {},
+  "sources": {},
+  "root": {
+    "type": "document",
+    "attributes": {},
+    "children": [
+      {
+        "node": {
+          "type": "line",
+          "attributes": {
+            "emptyList": [],
+            "emptyObject": {},
+            "numericKeyMap": {"0": "zero", "2": "two"},
+            "nested": [null, true, 1, 1.0]
+          },
+          "children": []
+        }
+      }
+    ]
+  }
+}

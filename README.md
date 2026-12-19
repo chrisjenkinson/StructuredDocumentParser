@@ -1,11 +1,8 @@
 # Structured Document Parser
 
-A PHP library for turning semi-structured text into a tree you can work with. It gives you the pieces for each stage and leaves the grammar to you:
+A PHP library for constructing and transforming semi-structured documents. Define your own vocabulary, work with generic or typed nodes, and save a document as JSON between processing passes.
 
-- **Lexing.** A `Lexer` runs your matchers against the text and produces a `TokenStream`. Matchers are grouped into states, and a matcher's callback can push or pop states. Lookahead matches that consume nothing are allowed when they switch state. Each token records its line and column.
-- **Parsing.** You implement `ParserInterface` to turn tokens into a tree of your own node classes, built on `AbstractNode`. A node holds attributes, and a series of child nodes (such as a document's blocks) goes in an array attribute.
-- **Transforming.** A `NodeTraverser` walks the tree and calls your `NodeVisitorInterface` visitors, which can replace or remove nodes.
-- **Rendering.** `VisitorInterface`, `VisitableInterface` and `RendererInterface` are extension points for double-dispatch visitors, for example a renderer with a `visitHeading()` method per node type.
+Use an external HTML, PDF or Markdown parser, build a tree directly, or use the included lexer for a custom text grammar. No particular input format or processing stages are required.
 
 ## Requirements
 
@@ -17,153 +14,80 @@ PHP 8.2 or later with the `mbstring` extension.
 composer require chrisjenkinson/structured-document-parser
 ```
 
-## Usage
-
-This example parses a small Markdown-like document with headings and paragraphs, then gives each heading an id.
+## Build, save and transform a document
 
 ```php
 require __DIR__ . '/vendor/autoload.php';
 
-use chrisjenkinson\StructuredDocumentParser\Finder\RegexFinder;
-use chrisjenkinson\StructuredDocumentParser\Lexer\Lexer;
-use chrisjenkinson\StructuredDocumentParser\Matcher\AbstractMatcher;
-use chrisjenkinson\StructuredDocumentParser\Matcher\MatchedText;
-use chrisjenkinson\StructuredDocumentParser\Node\AbstractNode;
+use chrisjenkinson\StructuredDocumentParser\Document\Document;
+use chrisjenkinson\StructuredDocumentParser\Document\SourceReference;
+use chrisjenkinson\StructuredDocumentParser\Node\Node;
 use chrisjenkinson\StructuredDocumentParser\Node\NodeInterface;
-use chrisjenkinson\StructuredDocumentParser\NodeTraverser\NodeTraverser;
-use chrisjenkinson\StructuredDocumentParser\NodeVisitor\AbstractNodeVisitor;
-use chrisjenkinson\StructuredDocumentParser\Parser\ParserInterface;
-use chrisjenkinson\StructuredDocumentParser\State\InitialState;
-use chrisjenkinson\StructuredDocumentParser\Token\TokenStream;
+use chrisjenkinson\StructuredDocumentParser\NodeTraverser\NodeTransformer;
+use chrisjenkinson\StructuredDocumentParser\NodeTraverser\TraversalContext;
+use chrisjenkinson\StructuredDocumentParser\Pipeline\Pipeline;
+use chrisjenkinson\StructuredDocumentParser\Serialization\DocumentSerializer;
+use chrisjenkinson\StructuredDocumentParser\Value\JsonMap;
 
-// 1. Matchers recognise pieces of text. The token type is the matcher name without "Matcher".
-final class RegexMatcher extends AbstractMatcher
-{
-    private readonly RegexFinder $finder;
+$root = new Node('document');
+$title = new Node('line', ['text' => 'Notes:']);
+$title->addSourceReference(new SourceReference('text', new JsonMap([
+    'unit' => 'byte', 'start' => 0, 'end' => 6,
+])));
+$root->appendChild($title, 'line');
+$root->appendChild(new Node('line', ['text' => 'Keep the original formatting.']), 'line');
 
-    public function __construct(private readonly string $type, string $pattern)
+$document = new Document(
+    $root,
+    sources: new JsonMap(['text' => ['mediaType' => 'text/plain', 'uri' => 'notes.txt']]),
+);
+$serializer = new DocumentSerializer();
+$checkpoint = $serializer->serialize($document);
+
+// Resume in a separate process using just the saved JSON.
+$pipeline = new Pipeline([new class implements NodeTransformer {
+    public function transform(NodeInterface $node, TraversalContext $context): Generator
     {
-        $this->finder = new RegexFinder($pattern);
-    }
-
-    public function getName(): string
-    {
-        return $this->type . 'Matcher';
-    }
-
-    public function match(string $text): ?MatchedText
-    {
-        if (!$this->finder->find($text)) {
-            return null;
-        }
-
-        return new MatchedText($this->finder->getMatches(['all', 'level', 'text']));
-    }
-}
-
-// 2. A state holds the matchers that apply at a point in the document.
-$state = new InitialState();
-$state->registerMatcher(new RegexMatcher('Heading', '/(?<all>(?<level>#{1,6}) (?<text>[^\n]*)\n?)/A'));
-$state->registerMatcher(new RegexMatcher('Paragraph', '/(?<all>(?<text>[^#\n][^\n]*)\n?)/A'));
-$state->registerMatcher(new RegexMatcher('BlankLine', '/(?<all>\n)/A'));
-
-$tokens = (new Lexer($state))->tokenise("# Title\nSome text.\n\n## Section\nMore text.\n");
-
-echo $tokens, "\n\n";
-
-// 3. Your own node classes and parser turn tokens into a tree.
-final class Document extends AbstractNode {}
-final class Heading extends AbstractNode {}
-final class Paragraph extends AbstractNode {}
-
-final class DocumentParser implements ParserInterface
-{
-    public function parse(TokenStream $tokens): NodeInterface
-    {
-        $blocks = [];
-
-        while (null !== $token = $tokens->getCurrentToken()) {
-            $tokens->consumeToken();
-
-            $block = match ($token->getType()) {
-                'Heading'   => new Heading(),
-                'Paragraph' => new Paragraph(),
-                default     => null,
-            };
-
-            if (null === $block) {
-                continue;
+        if ('line' === $context->role && 0 === $context->index) {
+            $heading = new Node('heading', $node->getAttributes());
+            foreach ($node->getSourceReferences() as $reference) {
+                $heading->addSourceReference($reference);
             }
-
-            $block->setAttribute('text', $token->getValue('text'));
-
-            if ($token->hasKey('level')) {
-                $block->setAttribute('level', mb_strlen($token->getValue('level')));
-            }
-
-            $blocks[] = $block;
+            yield $heading;
+            return;
         }
-
-        $document = new Document();
-        $document->setAttribute('blocks', $blocks);
-
-        return $document;
+        yield $node;
     }
-}
+}]);
 
-$document = (new DocumentParser())->parse($tokens);
-
-// 4. Visitors transform the tree: here, giving each heading an id.
-final class HeadingIdVisitor extends AbstractNodeVisitor
-{
-    public function enterNode(NodeInterface $node): ?NodeInterface
-    {
-        if ($node instanceof Heading) {
-            $node->setAttribute('id', mb_strtolower(str_replace(' ', '-', $node->getAttribute('text'))));
-        }
-
-        return null;
-    }
-}
-
-$traverser = new NodeTraverser();
-$traverser->addVisitor(new HeadingIdVisitor());
-
-echo $traverser->traverse($document), "\n";
+$result = $pipeline->process($serializer->deserialize($checkpoint));
+echo $serializer->serialize($result), "\n";
 ```
 
-The lexer produces these tokens:
+The first child now has type `heading`. Both children retain the role `line` and their original order. The source reference still identifies the original six bytes. Keep the original input separately if you need exact reproduction.
 
-```
-Heading (# Title)
-Paragraph (Some text.)
-BlankLine ()
-Heading (## Section)
-Paragraph (More text.)
-```
+## Choose a pass
 
-and the traversed document contains the headings with their ids:
+- Implement `NodeVisitor` to inspect nodes or edit attributes on entry and exit. The traversal context includes the parent, role, sibling index and ancestors.
+- Implement `NodeTransformer` to replace nodes after their descendants. Yield nothing to remove a child, one node to retain or replace it, or multiple nodes to split it. Always yield exactly one root.
+- Implement `SequenceTransformer` to combine siblings, wrap groups or change roles. Yield `Child` relationships in the desired order.
+- Implement `ProcessorInterface` to process the whole root, including a change of root type.
 
-```json
-{
-    "attributes": {
-        "blocks": [
-            {
-                "attributes": {
-                    "text": "Title",
-                    "level": 1,
-                    "id": "title"
-                },
-                "nodes": []
-            },
-            ...
-        ]
-    },
-    "nodes": []
-}
-```
+Each pass finishes before the next starts. Nodes are mutable. Do not edit child collections directly during traversal. If a pass fails, resume from a saved checkpoint rather than assuming that earlier edits were rolled back.
 
-If no matcher matches, or more than one does, the lexer throws `NoTokenFoundException` or `AmbiguousTokenFoundException`, with the line, column and the text at that point.
+## Typed nodes and application output
+
+Extend `Node` to add domain methods. Register a `NodeFactory` for each stable type identifier that needs a custom PHP class, then pass the `NodeRegistry` to `DocumentSerializer::deserialize()`. Without a matching factory you get a generic `Node`. Factories must preserve all attributes and return a fresh node with no children or source references.
+
+Use `DocumentSerializer` for portable checkpoints, not `json_encode($node)`. You can implement `JsonSerializable` independently for application output, including scalar values.
+
+## Custom text grammars
+
+For plain text, register matchers on an `InitialState` and call `Lexer::tokenise()`. Each token includes a line and column. Matcher callbacks can push or pop states. A zero-length lookahead must change state. If no matcher applies or several apply, expect `NoTokenFoundException` or `AmbiguousTokenFoundException`. Implement `ParserInterface::parse()` to turn the resulting `TokenStream` into a root `NodeInterface`.
+
+## Migration
+
+This is a breaking change from name-keyed children and nodes stored in attributes. See the [document model, JSON format and migration guide](ARCHITECTURE.md) before updating a consumer.
 
 ## Development
 

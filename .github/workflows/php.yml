@@ -6,31 +6,39 @@ on:
   pull_request:
     branches: [ master ]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        php: 
-          - 8.2
-          - 8.3
-          - 8.4
-          - 8.5
-    
+        php: ['8.2', '8.3', '8.4', '8.5']
+        include:
+          - php: '8.5'
+            coverage: xdebug
+
     steps:
     - uses: actions/checkout@v7
-    
+
     - name: Setup PHP
       uses: shivammathur/setup-php@v2
       with:
         php-version: ${{ matrix.php }}
+        coverage: ${{ matrix.coverage || 'none' }}
 
     - name: Validate composer.json
       run: composer validate --strict
 
     - name: Get composer cache directory
       id: composer-cache
-      run: echo "dir=$(composer config cache-files-dir)" >> $GITHUB_OUTPUT
+      run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
 
     - name: Cache dependencies
       uses: actions/cache@v6
@@ -43,4 +51,45 @@ jobs:
       run: composer install --prefer-dist --no-progress
 
     - name: Run test suite
-      run: composer run-script test
+      if: ${{ !matrix.coverage }}
+      run: composer test
+
+    - name: Run test suite with coverage
+      if: matrix.coverage
+      run: |
+        mkdir -p coverage
+        cat phpspec.yml - > coverage/phpspec.yml <<'YAML'
+
+        extensions:
+          FriendsOfPhpSpec\PhpSpec\CodeCoverage\CodeCoverageExtension:
+            whitelist: [src]
+            format: [php]
+            output:
+              php: coverage/phpspec.cov
+        YAML
+        vendor/bin/phpspec run --config coverage/phpspec.yml
+        vendor/bin/phpunit --coverage-filter src --coverage-php coverage/phpunit.cov tests/
+        composer quality
+
+    - name: Combine PhpSpec and PHPUnit coverage
+      if: matrix.coverage
+      run: |
+        php <<'PHP' >> "$GITHUB_STEP_SUMMARY"
+        <?php
+        require 'vendor/autoload.php';
+        $coverage = require 'coverage/phpspec.cov';
+        $coverage->merge(require 'coverage/phpunit.cov');
+        (new SebastianBergmann\CodeCoverage\Report\Html\Facade())->process($coverage, 'coverage/html');
+        $report = $coverage->getReport();
+        $covered = $report->numberOfExecutedLines();
+        $total = $report->numberOfExecutableLines();
+        printf("### PhpSpec and PHPUnit\n\nLine coverage: %d/%d (%.2f%%)\n", $covered, $total, 100 * $covered / $total);
+        PHP
+
+    - name: Upload HTML coverage report
+      if: matrix.coverage
+      uses: actions/upload-artifact@v7
+      with:
+        name: coverage-php-${{ matrix.php }}
+        path: coverage/html/
+        if-no-files-found: error

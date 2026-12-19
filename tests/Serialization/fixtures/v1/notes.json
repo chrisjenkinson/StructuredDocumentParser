@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "metadata": {"language": "en-NZ"},
+  "sources": {
+    "text": {"mediaType": "text/plain", "uri": "notes.txt"}
+  },
+  "root": {
+    "type": "document",
+    "attributes": {},
+    "children": [
+      {
+        "role": "line",
+        "node": {
+          "type": "line",
+          "attributes": {"text": "Notes:"},
+          "children": [],
+          "sources": [
+            {"source": "text", "locator": {"unit": "byte", "start": 0, "end": 6}}
+          ]
+        }
+      },
+      {
+        "role": "line",
+        "node": {
+          "type": "line",
+          "attributes": {"text": "Keep the original formatting."},
+          "children": []
+        }
+      }
+    ]
+  }
+}

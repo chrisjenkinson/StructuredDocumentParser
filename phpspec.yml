@@ -4,12 +4,3 @@ suites:
     psr4_prefix: chrisjenkinson\StructuredDocumentParser
 
 formatter.name: pretty
-
-extensions:
-  LeanPHP\PhpSpec\CodeCoverage\CodeCoverageExtension:
-    format:
-      - clover
-      - html
-    output:
-      clover: coverage.xml
-      html: coverage

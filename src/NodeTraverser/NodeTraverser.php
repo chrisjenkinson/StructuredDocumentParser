@@ -4,174 +4,82 @@ declare(strict_types=1);
 
 namespace chrisjenkinson\StructuredDocumentParser\NodeTraverser;
 
+use chrisjenkinson\StructuredDocumentParser\Document\Document;
+use chrisjenkinson\StructuredDocumentParser\Document\Tree;
+use chrisjenkinson\StructuredDocumentParser\Node\Child;
 use chrisjenkinson\StructuredDocumentParser\Node\NodeInterface;
-use chrisjenkinson\StructuredDocumentParser\NodeVisitor\NodeVisitorAction;
-use chrisjenkinson\StructuredDocumentParser\NodeVisitor\NodeVisitorInterface;
+use chrisjenkinson\StructuredDocumentParser\NodeVisitor\NodeVisitor;
+use Generator;
+use InvalidArgumentException;
 
-class NodeTraverser
+final class NodeTraverser
 {
-    public const REMOVE_NODE = NodeVisitorAction::RemoveNode;
-
-    /**
-     * @var NodeVisitorInterface[]
-     */
-    private array $visitors = [];
-
-    public function addVisitor(NodeVisitorInterface $visitor): void
+    public function traverse(NodeInterface $root, NodeVisitor|NodeTransformer|SequenceTransformer $pass): NodeInterface
     {
-        $this->visitors[] = $visitor;
+        $result = $this->run($root, $pass);
+        Tree::validate($result);
+
+        return $result;
     }
 
-    /**
-     * @return NodeInterface|null the traversed node, or null if a visitor removed it
-     */
-    public function traverse(NodeInterface $node): ?NodeInterface
+    public function traverseDocument(Document $document, NodeVisitor|NodeTransformer|SequenceTransformer $pass): Document
     {
-        array_map(static function (NodeVisitorInterface $nodeVisitor) use (&$node): void {
-            if (null === $before = $nodeVisitor->beforeTraverse($node)) {
-                return;
-            }
-            $node = $before;
-        }, $this->visitors);
-
-        $node = $this->traverseNode($node);
-
-        if (NodeVisitorAction::RemoveNode === $node) {
-            return null;
-        }
-
-        array_map(static function (NodeVisitorInterface $nodeVisitor) use (&$node): void {
-            if (null === $after = $nodeVisitor->afterTraverse($node)) {
-                return;
-            }
-            $node = $after;
-        }, $this->visitors);
-
-        return $node;
+        return new Document($this->run($document->root, $pass), $document->metadata, $document->sources);
     }
 
-    public function traverseNode(NodeInterface $node): NodeInterface|NodeVisitorAction
+    private function run(NodeInterface $root, NodeVisitor|NodeTransformer|SequenceTransformer $pass): NodeInterface
     {
-        $node = $this->runEnterNodeVisitors($node);
-
-        $children   = $node->getNodes();
-        $attributes = $node->getAttributes();
-
-        $this->runTraverseNodeOnSubNodes($node, $children);
-        $this->runTraverseChildrenOnAttributes($node, $attributes);
-
-        $node = $this->runLeaveNodeVisitors($node);
-
-        return $node;
-    }
-
-    /**
-     * @param mixed[] $children
-     *
-     * @return mixed[]
-     */
-    public function traverseChildren(array $children): array
-    {
-        $isList = array_is_list($children);
-
-        foreach ($children as $key => $child) {
-            if (is_array($child)) {
-                $children[$key] = $this->traverseChildren($child);
-
-                continue;
+        return Tree::duringTraversal($root, function () use ($root, $pass): NodeInterface {
+            $context = new TraversalContext();
+            $this->walk($root, $context, $pass);
+            if (!$pass instanceof NodeTransformer) {
+                return $root;
             }
 
-            if (!$child instanceof NodeInterface) {
-                continue;
+            $result = null;
+            foreach ($pass->transform($root, $context) as $node) {
+                if (null !== $result || !$node instanceof NodeInterface) {
+                    throw new InvalidArgumentException('A root transformation must yield exactly one node');
+                }
+                $result = $node;
             }
 
-            $child = $this->traverseNode($child);
-
-            if (NodeVisitorAction::RemoveNode === $child) {
-                unset($children[$key]);
-
-                continue;
-            }
-
-            $children[$key] = $child;
-        }
-
-        return $isList ? array_values($children) : $children;
-    }
-
-    private function runEnterNodeVisitors(NodeInterface $node): NodeInterface
-    {
-        array_map(static function (NodeVisitorInterface $nodeVisitor) use (&$node): void {
-            if (null === $enter = $nodeVisitor->enterNode($node)) {
-                return;
-            }
-            $node = $enter;
-        }, $this->visitors);
-
-        return $node;
-    }
-
-    /**
-     * @param NodeInterface[] $children
-     */
-    private function runTraverseNodeOnSubNodes(NodeInterface $node, array $children): void
-    {
-        array_map(function (NodeInterface $child) use (&$node): void {
-            $newChild = $this->traverseNode($child);
-
-            if (NodeVisitorAction::RemoveNode === $newChild) {
-                $node->removeNode($child);
-
-                return;
-            }
-
-            if ($newChild->getName() === $child->getName()) {
-                $node->replaceNode($newChild);
-
-                return;
-            }
-
-            $node->removeNode($child);
-            $node->addNode($newChild);
-        }, $children);
-    }
-
-    /**
-     * @param array<string, mixed> $attributes
-     */
-    private function runTraverseChildrenOnAttributes(NodeInterface $node, array $attributes): void
-    {
-        array_walk($attributes, function ($attribute, $key) use (&$node): void {
-            if (!is_array($attribute)) {
-                return;
-            }
-
-            $traversed = $this->traverseChildren($attribute);
-
-            if ($traversed === $attribute) {
-                return;
-            }
-
-            $node->setAttribute($key, $traversed);
+            return $result ?? throw new InvalidArgumentException('A root transformation must yield exactly one node');
         });
     }
 
-    private function runLeaveNodeVisitors(NodeInterface $node): NodeInterface|NodeVisitorAction
+    private function walk(NodeInterface $node, TraversalContext $context, NodeVisitor|NodeTransformer|SequenceTransformer $pass): void
     {
-        array_map(static function (NodeVisitorInterface $nodeVisitor) use (&$node): void {
-            if (NodeVisitorAction::RemoveNode === $node) {
-                return;
+        if ($pass instanceof NodeTransformer) {
+            if ($node->countChildren() > 0) {
+                Tree::rewriteChildren($node, $this->rewriteChildren($node, $context, $pass));
             }
 
-            $leave = $nodeVisitor->leaveNode($node);
+            return;
+        }
 
-            if (null === $leave) {
-                return;
+        if ($pass instanceof NodeVisitor) {
+            $pass->enterNode($node, $context);
+        }
+        foreach ($node->getChildren() as $index => $child) {
+            $this->walk($child->node, $context->child($node, $child->role, $index), $pass);
+        }
+        if ($pass instanceof NodeVisitor) {
+            $pass->leaveNode($node, $context);
+        } else {
+            Tree::rewriteChildren($node, $pass->transformChildren($node, $node->getChildren(), $context));
+        }
+    }
+
+    /** @return Generator<int, Child<NodeInterface>> */
+    private function rewriteChildren(NodeInterface $parent, TraversalContext $context, NodeTransformer $pass): Generator
+    {
+        foreach ($parent->getChildren() as $index => $child) {
+            $childContext = $context->child($parent, $child->role, $index);
+            $this->walk($child->node, $childContext, $pass);
+            foreach ($pass->transform($child->node, $childContext) as $replacement) {
+                yield $replacement === $child->node ? $child : new Child($replacement, $child->role);
             }
-
-            $node = $leave;
-        }, $this->visitors);
-
-        return $node;
+        }
     }
 }
