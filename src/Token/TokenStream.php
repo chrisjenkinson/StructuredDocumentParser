@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace chrisjenkinson\StructuredDocumentParser\Token;
 
 use Countable;
+use LogicException;
 use RuntimeException;
 
 class TokenStream implements Countable
@@ -29,7 +30,9 @@ class TokenStream implements Countable
     public function count(): int
     {
         $remaining = count($this->tokens) - $this->current;
-        assert($remaining >= 0);
+        if ($remaining < 0) {
+            throw new LogicException('Token cursor is past the end of the stream.');
+        }
 
         return $remaining;
     }
