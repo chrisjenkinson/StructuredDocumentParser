@@ -111,10 +111,14 @@ final class DocumentSerializer
         foreach ($object->children as $index => $entry) {
             $childPath = $path . '/children/' . $index;
             $child     = $this->object($entry, $childPath, ['node'], ['role']);
-            if (property_exists($child, 'role') && (!is_string($child->role) || '' === $child->role)) {
-                $this->fail($childPath . '/role', 'Expected a non-empty string');
+            $role      = null;
+            if (property_exists($child, 'role')) {
+                $role = $child->role;
+                if (!is_string($role) || '' === $role) {
+                    $this->fail($childPath . '/role', 'Expected a non-empty string');
+                }
             }
-            $node->appendChild($this->restoreNode($child->node, $childPath . '/node', $registry), $child->role ?? null);
+            $node->appendChild($this->restoreNode($child->node, $childPath . '/node', $registry), $role);
         }
 
         return $node;

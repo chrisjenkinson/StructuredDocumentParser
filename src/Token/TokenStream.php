@@ -28,7 +28,10 @@ class TokenStream implements Countable
 
     public function count(): int
     {
-        return count($this->tokens) - $this->current;
+        $remaining = count($this->tokens) - $this->current;
+        assert($remaining >= 0);
+
+        return $remaining;
     }
 
     public function lookAhead(int $distance = 1): ?TokenInterface

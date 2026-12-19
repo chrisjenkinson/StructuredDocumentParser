@@ -36,16 +36,22 @@ final class NodeTraverser
                 return $root;
             }
 
-            $result = null;
-            foreach ($pass->transform($root, $context) as $node) {
-                if (null !== $result || !$node instanceof NodeInterface) {
-                    throw new InvalidArgumentException('A root transformation must yield exactly one node');
-                }
-                $result = $node;
-            }
-
-            return $result ?? throw new InvalidArgumentException('A root transformation must yield exactly one node');
+            return $this->singleRoot($pass->transform($root, $context));
         });
+    }
+
+    /** @param iterable<mixed> $nodes */
+    private function singleRoot(iterable $nodes): NodeInterface
+    {
+        $result = null;
+        foreach ($nodes as $node) {
+            if (null !== $result || !$node instanceof NodeInterface) {
+                throw new InvalidArgumentException('A root transformation must yield exactly one node');
+            }
+            $result = $node;
+        }
+
+        return $result ?? throw new InvalidArgumentException('A root transformation must yield exactly one node');
     }
 
     private function walk(NodeInterface $node, TraversalContext $context, NodeVisitor|NodeTransformer|SequenceTransformer $pass): void

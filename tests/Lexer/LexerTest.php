@@ -70,8 +70,9 @@ class LexerTest extends TestCase
 
         $lexer = new Lexer($origState);
 
-        Assert::assertSame('Letter (a)', (string) $lexer->tokenise('a'));
-        Assert::assertSame('Letter (a)', (string) $lexer->tokenise('a'));
+        $first  = (string) $lexer->tokenise('a');
+        $second = (string) $lexer->tokenise('a');
+        Assert::assertSame(['Letter (a)', 'Letter (a)'], [$first, $second]);
     }
 
     public function testItGivesEachTokenItsPosition(): void
