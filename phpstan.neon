@@ -1,5 +1,10 @@
 parameters:
     level: max
+    disallowedFunctionCalls:
+        -
+            function: 'assert()'
+            message: 'use an explicit check and throw an exception instead'
+            errorIdentifier: 'sdp.nativeAssert'
     paths:
         - src
         - tests

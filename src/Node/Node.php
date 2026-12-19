@@ -19,7 +19,7 @@ use UnexpectedValueException;
 class Node implements NodeInterface
 {
     private JsonMap $attributes;
-    /** @var list<Child<NodeInterface>> */
+    /** @var array<int, Child<NodeInterface>> */
     private array $children = [];
     /** @var list<SourceReference> */
     private array $sources = [];
@@ -134,10 +134,8 @@ class Node implements NodeInterface
         $this->splicing = true;
         try {
             $items = [];
-            foreach ($replacement as $child) {
-                if (!$child instanceof Child) {
-                    throw new InvalidArgumentException('Expected a Child relationship.');
-                }
+            foreach ($replacement as $value) {
+                $child = self::requireChild($value);
                 // Avoid copying the unchanged prefix of a transformed sequence.
                 if ([] === $items && $length > 0 && $child === $this->children[$offset]) {
                     ++$offset;
@@ -210,6 +208,13 @@ class Node implements NodeInterface
             yield $child->node;
             yield from self::walk($child->node, $seen);
         }
+    }
+
+    /** @return Child<NodeInterface> */
+    private static function requireChild(mixed $value): Child
+    {
+        // PHP does not enforce element types on caller-supplied iterables.
+        return $value instanceof Child ? $value : throw new InvalidArgumentException('Expected a Child relationship.');
     }
 
     /** @param Child<NodeInterface> $child */
